@@ -124,8 +124,21 @@ const SEMVER_PATTERN = '^[0-9]+\\.[0-9]+\\.[0-9]+([-+][A-Za-z0-9.-]+)?$';
  * declared name could drift from the slug, and the platform derives it anyway.
  */
 export function derivedConfigConstant( slug: string ): string {
+	return derivedConstant( slug, 'CONFIG' );
+}
+
+/**
+ * The constant the platform checks before it loads its own copy of the plugin,
+ * derived from the slug the same way: `VIP_<SLUG>_LOADED`. The plugin defines it,
+ * so a site that also has the plugin in its own code does not load it twice.
+ */
+export function derivedLoadedConstant( slug: string ): string {
+	return derivedConstant( slug, 'LOADED' );
+}
+
+function derivedConstant( slug: string, suffix: 'CONFIG' | 'LOADED' ): string {
 	const safe = slug.replace( /[^A-Za-z0-9_-]/g, '' );
-	return `VIP_${ safe.replace( /-/g, '_' ).toUpperCase() }_CONFIG`;
+	return `VIP_${ safe.replace( /-/g, '_' ).toUpperCase() }_${ suffix }`;
 }
 
 export const MANIFEST_SCHEMA = {
