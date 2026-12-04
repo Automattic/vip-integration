@@ -4,7 +4,11 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 
 import { inspectManifest } from '../src/lib/validate/manifest';
-import { derivedConfigConstant, manifestJsonSchema } from '../src/lib/validate/manifest.schema';
+import {
+	derivedConfigConstant,
+	derivedLoadedConstant,
+	manifestJsonSchema,
+} from '../src/lib/validate/manifest.schema';
 
 type Field = Record< string, unknown >;
 
@@ -642,6 +646,14 @@ describe( 'manifestJsonSchema', () => {
 			readFileSync( join( __dirname, '..', 'docs', 'vip-manifest.schema.json' ), 'utf8' )
 		);
 		expect( committed ).toEqual( manifestJsonSchema() );
+	} );
+} );
+
+describe( 'derivedLoadedConstant', () => {
+	it( 'derives VIP_<SLUG>_LOADED from the slug', () => {
+		expect( derivedLoadedConstant( 'shareadraft' ) ).toBe( 'VIP_SHAREADRAFT_LOADED' );
+		expect( derivedLoadedConstant( 'content-for-agents' ) ).toBe( 'VIP_CONTENT_FOR_AGENTS_LOADED' );
+		expect( derivedLoadedConstant( 'a[b' ) ).toBe( 'VIP_AB_LOADED' );
 	} );
 } );
 

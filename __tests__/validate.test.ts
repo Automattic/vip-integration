@@ -90,7 +90,7 @@ function scaffoldConformant( root: string ): void {
 
 	writeFileSync(
 		join( root, 'acme-widget.php' ),
-		`<?php\n/**\n * Plugin Name: Acme Widget\n */\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		`<?php\n/**\n * Plugin Name: Acme Widget\n */\nif ( defined( 'VIP_ACME_WIDGET_LOADED' ) ) {\n\treturn;\n}\ndefine( 'VIP_ACME_WIDGET_LOADED', true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
 	);
 
 	writeFileSync( join( root, 'vip-manifest.yaml' ), conformantManifest() );
@@ -225,6 +225,54 @@ describe( 'validateIntegration', () => {
 		);
 
 		expect( statusById( root )[ 'loads-through-starter-kit' ] ).toBe( 'fail' );
+	} );
+
+	it( 'fails rule 1 when the plugin does not define the slug-derived loaded constant', () => {
+		const root = join( dir, 'no-loaded-constant' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\n// define( 'VIP_ACME_WIDGET_LOADED', true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		const result = validateIntegration( root ).results.find(
+			check => check.id === 'loads-through-starter-kit'
+		);
+
+		expect( result?.status ).toBe( 'fail' );
+		expect( result?.message ).toContain( 'does not define VIP_ACME_WIDGET_LOADED' );
+	} );
+
+	it( 'fails rule 1 when the loaded constant is not the slug-derived one', () => {
+		const root = join( dir, 'other-loaded-constant' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\ndefine( "VIP_ACME_LOADED", true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		const result = validateIntegration( root ).results.find(
+			check => check.id === 'loads-through-starter-kit'
+		);
+
+		expect( result?.status ).toBe( 'fail' );
+		expect( result?.message ).toContain( 'defines VIP_ACME_LOADED' );
+		expect( result?.message ).toContain( 'checks VIP_ACME_WIDGET_LOADED' );
+	} );
+
+	it( 'does not check the loaded constant when there is no manifest slug', () => {
+		const root = join( dir, 'loaded-constant-no-manifest' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		rmSync( join( root, 'vip-manifest.yaml' ) );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		expect( statusById( root )[ 'loads-through-starter-kit' ] ).toBe( 'pass' );
 	} );
 
 	it( 'resolves npm-delegated e2e through package.json for rule 2', () => {
