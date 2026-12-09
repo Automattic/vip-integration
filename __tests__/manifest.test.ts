@@ -232,6 +232,11 @@ describe( 'manifest field rules', () => {
 		expect( errorsFor( field ) ).toEqual( [] );
 	} );
 
+	it( 'accepts an integration with no config fields', () => {
+		writeFileSync( join( dir, 'vip-manifest.yaml' ), dump( manifestWith( [] ) ) );
+		expect( inspectManifest( dir ).errors ).toEqual( [] );
+	} );
+
 	it.each< [ string, Field, RegExp ] >( [
 		// Which keys apply to which type.
 		[

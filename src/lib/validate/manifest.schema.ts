@@ -265,8 +265,8 @@ export const MANIFEST_SCHEMA = {
 				},
 				fields: {
 					type: 'array',
-					minItems: 1,
-					description: 'The config fields the Integration Center renders and stores.',
+					description:
+						'The config fields the Integration Center renders and stores. Empty when the integration has no settings.',
 					items: { $ref: '#/$defs/configField' },
 				},
 			},
