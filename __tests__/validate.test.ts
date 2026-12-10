@@ -702,6 +702,43 @@ describe( 'validateIntegration', () => {
 		);
 	} );
 
+	it( 'does not flag skipped config checks when the manifest declares no fields', () => {
+		const root = join( dir, 'no-settings' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		rmSync( join( root, 'inc', 'class-config.php' ) );
+		writeFileSync(
+			join( root, 'vip-manifest.yaml' ),
+			conformantManifest().replace( /\n {2}fields:[\s\S]*?(?=\ntelemetry:)/, '\n  fields: []' )
+		);
+
+		const report = validateIntegration( root );
+		expect( report.conformant ).toBe( true );
+		expect( report.results.find( check => check.rule === 3 )?.status ).toBe( 'pass' );
+		expect( report.configChecksSkipped ).toBe( false );
+		for ( const result of report.results.filter( check => [ 4, 5, 6 ].includes( check.rule ) ) ) {
+			expect( result.status ).toBe( 'not_applicable' );
+			expect( result.message ).toContain( 'declares no config fields' );
+		}
+		expect( formatHumanReport( report ) ).not.toContain( 'did NOT run' );
+	} );
+
+	it( 'still runs the config checks when a plugin with no fields reads the constant', () => {
+		const root = join( dir, 'no-settings-reads-constant' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		writeFileSync(
+			join( root, 'vip-manifest.yaml' ),
+			conformantManifest().replace( /\n {2}fields:[\s\S]*?(?=\ntelemetry:)/, '\n  fields: []' )
+		);
+
+		const report = validateIntegration( root );
+		expect( report.configChecksSkipped ).toBe( false );
+		for ( const result of report.results.filter( check => [ 4, 5, 6 ].includes( check.rule ) ) ) {
+			expect( result.status ).not.toBe( 'not_applicable' );
+		}
+	} );
+
 	it.each( [ 'removed', 'comments-only' ] )(
 		'skips config checks and warns when the config reference is %s despite a manifest slug',
 		scenario => {

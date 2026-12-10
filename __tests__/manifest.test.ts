@@ -731,3 +731,53 @@ describe( 'constant_name deprecation window', () => {
 		expect( inspection.errors.join( '\n' ) ).toMatch( /constant_name.*version 1/i );
 	} );
 } );
+
+describe( 'manifest with no config fields', () => {
+	let dir: string;
+
+	beforeAll( () => {
+		dir = mkdtempSync( join( tmpdir(), 'vip-manifest-no-fields-' ) );
+	} );
+
+	afterAll( () => {
+		rmSync( dir, { recursive: true, force: true } );
+	} );
+
+	function inspect( manifest: Record< string, unknown > ) {
+		writeFileSync( join( dir, 'vip-manifest.yaml' ), dump( manifest ) );
+		return inspectManifest( dir );
+	}
+
+	it( 'accepts an integration with nothing to configure', () => {
+		const inspection = inspect( manifestWith( [] ) );
+		expect( inspection.errors ).toEqual( [] );
+		expect( inspection.warnings ).toEqual( [] );
+	} );
+
+	it( 'accepts an empty list in a version 1 manifest that declares the constant', () => {
+		const inspection = inspect( {
+			...manifestWith( [] ),
+			manifest_version: 1,
+			runtime_config: { constant_name: 'VIP_ACME_WIDGET_CONFIG', fields: [] },
+		} );
+		expect( inspection.errors ).toEqual( [] );
+		expect( inspection.warnings ).toHaveLength( 1 );
+	} );
+
+	it( 'still asks for "fields", so leaving it out is not read as no settings', () => {
+		const inspection = inspect( { ...manifestWith( [] ), runtime_config: {} } );
+		expect( inspection.errors ).toEqual( [ 'runtime_config is missing required field "fields".' ] );
+	} );
+
+	it( 'still asks for "runtime_config"', () => {
+		const { runtime_config: _dropped, ...manifest } = manifestWith( [] );
+		expect( inspect( manifest ).errors ).toEqual( [
+			'manifest is missing required field "runtime_config".',
+		] );
+	} );
+
+	it( 'rejects "fields" that is not a list', () => {
+		const inspection = inspect( { ...manifestWith( [] ), runtime_config: { fields: null } } );
+		expect( inspection.errors ).toEqual( [ 'runtime_config.fields must be array.' ] );
+	} );
+} );

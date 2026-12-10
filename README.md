@@ -86,6 +86,13 @@ runtime_config:
 
 Each key has to be one of the field's `values`, and a label can have up to 100 characters and can't be blank. No two options can show the same text, so a label can't repeat another label or another option's value.
 
+An integration with nothing to configure declares an empty list, with no placeholder field:
+
+```yaml
+runtime_config:
+  fields: []
+```
+
 ## Documentation
 
 - [Setup](docs/setup.md) — install, build, and run from source.
