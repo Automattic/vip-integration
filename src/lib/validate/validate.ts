@@ -54,7 +54,9 @@ export interface ValidationReport {
 	/**
 	 * True when no runtime config constant was detected, so the config rules
 	 * (4-6) were skipped rather than checked. Surfaced prominently because an
-	 * all-skipped config result must not read as a clean pass.
+	 * all-skipped config result must not read as a clean pass. False for an
+	 * integration whose manifest declares no config fields, which has no config
+	 * to check.
 	 */
 	configChecksSkipped: boolean;
 }
@@ -87,6 +89,11 @@ interface Context {
 	 * (`VIP_<SLUG>_CONFIG`), when a manifest with a slug is present.
 	 */
 	manifestConstant: string | null;
+	/**
+	 * Whether the manifest declares an empty `runtime_config.fields`: the
+	 * integration has nothing to configure.
+	 */
+	declaresNoFields: boolean;
 	/**
 	 * The constant the platform checks before loading its own copy of the plugin
 	 * (`VIP_<SLUG>_LOADED`), when a manifest with a slug is present.
@@ -247,6 +254,13 @@ function detectEntryFile( root: string ): string | null {
 	return null;
 }
 
+/** Whether the manifest's `runtime_config.fields` is an empty list. */
+function declaresNoFields( parsed: Record< string, unknown > | null ): boolean {
+	const runtimeConfig = parsed?.runtime_config;
+	const fields = isRecord( runtimeConfig ) ? runtimeConfig.fields : undefined;
+	return Array.isArray( fields ) && fields.length === 0;
+}
+
 function buildContext( root: string ): Context {
 	const composer = parseComposer( root );
 	const phpFiles = collectFiles( root, [ '.php' ] );
@@ -271,6 +285,7 @@ function buildContext( root: string ): Context {
 		workflowsText: collectWorkflowsText( root ),
 		configConstant: detectedConstant,
 		manifestConstant: derived,
+		declaresNoFields: declaresNoFields( manifest.parsed ),
 		manifestLoadedConstant: typeof slug === 'string' ? derivedLoadedConstant( slug ) : null,
 		loadedConstants: entryFile
 			? detectLoadedConstants( readFileSafe( join( root, entryFile ) ) )
@@ -424,6 +439,16 @@ function windowsAround( source: string, needles: string[], radius: number ): str
 // it must follow the convention or be flagged for human review.
 const CONFIG_DETECTION_NOTE =
 	'No runtime config constant detected (looked for a `Config::CONSTANT_NAME` declaration or a `VIP_*_CONFIG` constant). If this integration uses runtime config under another name, adopt the convention or flag it for human review — these config checks were skipped, not passed.';
+
+// An integration with nothing to configure has no constant to read, so the
+// config checks don't apply to it. That is not a skipped check.
+const NO_FIELDS_NOTE =
+	'The manifest declares no config fields (`runtime_config.fields` is empty) and the plugin reads no runtime config constant, so there is no config to check.';
+
+/** Why the config checks don't apply when no config constant was detected. */
+function noConfigConstantNote( ctx: Context ): string {
+	return ctx.declaresNoFields ? NO_FIELDS_NOTE : CONFIG_DETECTION_NOTE;
+}
 
 // --- Individual checks -----------------------------------------------------
 
@@ -797,7 +822,7 @@ function checkConfigConstantDocumented( ctx: Context ): CheckResult {
 		title: 'Config constant is documented and referenced in code',
 	};
 	if ( ! ctx.configConstant ) {
-		return { ...base, status: 'not_applicable', message: CONFIG_DETECTION_NOTE };
+		return { ...base, status: 'not_applicable', message: noConfigConstantNote( ctx ) };
 	}
 	// The platform defines the slug-derived constant, so a plugin that references
 	// a different VIP_*_CONFIG would read a constant that is never defined.
@@ -829,7 +854,7 @@ function checkGracefulConfigHandling( ctx: Context ): CheckResult {
 		title: 'Missing/invalid config is handled without fataling',
 	};
 	if ( ! ctx.configConstant ) {
-		return { ...base, status: 'not_applicable', message: CONFIG_DETECTION_NOTE };
+		return { ...base, status: 'not_applicable', message: noConfigConstantNote( ctx ) };
 	}
 
 	// Scope the guard search to the neighbourhood of the config constant, so a
@@ -885,7 +910,7 @@ function checkConfigExamplesInDocs( ctx: Context ): CheckResult {
 		title: 'Docs include valid and incomplete config examples',
 	};
 	if ( ! ctx.configConstant ) {
-		return { ...base, status: 'not_applicable', message: CONFIG_DETECTION_NOTE };
+		return { ...base, status: 'not_applicable', message: noConfigConstantNote( ctx ) };
 	}
 
 	const blocks = codeBlocksMentioning( ctx.docsText, ctx.configConstant );
@@ -1212,7 +1237,7 @@ export function validateIntegration( root: string ): ValidationReport {
 		results,
 		humanReview: HUMAN_REVIEW,
 		conformant: ! results.some( result => result.status === 'fail' ),
-		configChecksSkipped: ctx.configConstant === null,
+		configChecksSkipped: ctx.configConstant === null && ! ctx.declaresNoFields,
 	};
 }
 
