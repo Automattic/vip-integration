@@ -16,7 +16,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { extname, join } from 'node:path';
 
 import { MANIFEST_FILENAMES, inspectManifest } from './manifest';
-import { derivedConfigConstant, MANIFEST_PLACEHOLDER } from './manifest.schema';
+import {
+	derivedConfigConstant,
+	derivedLoadedConstant,
+	MANIFEST_PLACEHOLDER,
+} from './manifest.schema';
+import { phpGlobalConstants } from './php-constants';
 
 import type { ManifestInspection } from './manifest';
 
@@ -89,6 +94,13 @@ interface Context {
 	 * integration has nothing to configure.
 	 */
 	declaresNoFields: boolean;
+	/**
+	 * The constant the platform checks before loading its own copy of the plugin
+	 * (`VIP_<SLUG>_LOADED`), when a manifest with a slug is present.
+	 */
+	manifestLoadedConstant: string | null;
+	/** Every `VIP_*_LOADED` constant the entry file defines. */
+	loadedConstants: string[];
 	/** Root-level plugin entry file (with a "Plugin Name:" header), if any. */
 	entryFile: string | null;
 	/** Result of reading and validating the handoff manifest at the root. */
@@ -214,6 +226,14 @@ function detectConfigConstant( phpSource: string ): string | null {
 	return referenced ? referenced[ 0 ] : null;
 }
 
+/**
+ * The `VIP_*_LOADED` constants the entry file defines. The platform tests the
+ * constant right after it runs the entry file, so that is the only file read.
+ */
+function detectLoadedConstants( entrySource: string ): string[] {
+	return phpGlobalConstants( entrySource ).filter( name => /^VIP_[A-Z0-9_]+_LOADED$/.test( name ) );
+}
+
 function detectEntryFile( root: string ): string | null {
 	// The plugin entry file lives at the repo root and carries a plugin header.
 	let entries: string[];
@@ -253,6 +273,7 @@ function buildContext( root: string ): Context {
 			? manifest.parsed.integration.slug
 			: undefined;
 	const derived = typeof slug === 'string' ? derivedConfigConstant( slug ) : null;
+	const entryFile = detectEntryFile( root );
 
 	return {
 		root,
@@ -265,7 +286,11 @@ function buildContext( root: string ): Context {
 		configConstant: detectedConstant,
 		manifestConstant: derived,
 		declaresNoFields: declaresNoFields( manifest.parsed ),
-		entryFile: detectEntryFile( root ),
+		manifestLoadedConstant: typeof slug === 'string' ? derivedLoadedConstant( slug ) : null,
+		loadedConstants: entryFile
+			? detectLoadedConstants( readFileSafe( join( root, entryFile ) ) )
+			: [],
+		entryFile,
 		manifest,
 	};
 }
@@ -470,8 +495,26 @@ function checkLoadsThroughStarterKit( ctx: Context ): CheckResult {
 		);
 	}
 
+	// The platform skips its own copy of the plugin when this constant is defined
+	// once the entry file has run. Without it, a site that also has the plugin in
+	// its own code loads it twice. Skipped when there is no manifest slug to derive
+	// the name from; rule 3 reports that.
+	const loaded = ctx.manifestLoadedConstant;
+	if ( loaded && ! ctx.loadedConstants.includes( loaded ) ) {
+		problems.push(
+			ctx.loadedConstants.length > 0
+				? `${ ctx.entryFile } defines ${ ctx.loadedConstants.join(
+						', '
+				  ) }, but the platform checks ${ loaded }, derived from the manifest slug`
+				: `${ ctx.entryFile } does not define ${ loaded }, which the platform checks after it runs that file, so a site that also has its own copy of the plugin does not load it twice`
+		);
+	}
+
 	if ( problems.length > 0 ) {
 		return { ...base, status: 'fail', message: `${ problems.join( '; ' ) }.`, details };
+	}
+	if ( loaded ) {
+		details.push( `${ ctx.entryFile } defines ${ loaded }.` );
 	}
 
 	details.push( 'composer.json type is "wordpress-plugin" with an autoload section.' );

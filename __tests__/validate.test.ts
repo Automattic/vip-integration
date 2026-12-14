@@ -90,7 +90,7 @@ function scaffoldConformant( root: string ): void {
 
 	writeFileSync(
 		join( root, 'acme-widget.php' ),
-		`<?php\n/**\n * Plugin Name: Acme Widget\n */\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		`<?php\n/**\n * Plugin Name: Acme Widget\n */\nif ( defined( 'VIP_ACME_WIDGET_LOADED' ) ) {\n\treturn;\n}\ndefine( 'VIP_ACME_WIDGET_LOADED', true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
 	);
 
 	writeFileSync( join( root, 'vip-manifest.yaml' ), conformantManifest() );
@@ -225,6 +225,215 @@ describe( 'validateIntegration', () => {
 		);
 
 		expect( statusById( root )[ 'loads-through-starter-kit' ] ).toBe( 'fail' );
+	} );
+
+	it( 'fails rule 1 when the plugin does not define the slug-derived loaded constant', () => {
+		const root = join( dir, 'no-loaded-constant' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\n// define( 'VIP_ACME_WIDGET_LOADED', true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		const result = validateIntegration( root ).results.find(
+			check => check.id === 'loads-through-starter-kit'
+		);
+
+		expect( result?.status ).toBe( 'fail' );
+		expect( result?.message ).toContain( 'does not define VIP_ACME_WIDGET_LOADED' );
+	} );
+
+	it( 'fails rule 1 when the loaded constant is not the slug-derived one', () => {
+		const root = join( dir, 'other-loaded-constant' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\ndefine( "VIP_ACME_LOADED", true );\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		const result = validateIntegration( root ).results.find(
+			check => check.id === 'loads-through-starter-kit'
+		);
+
+		expect( result?.status ).toBe( 'fail' );
+		expect( result?.message ).toContain( 'defines VIP_ACME_LOADED' );
+		expect( result?.message ).toContain( 'checks VIP_ACME_WIDGET_LOADED' );
+	} );
+
+	it( 'does not check the loaded constant when there is no manifest slug', () => {
+		const root = join( dir, 'loaded-constant-no-manifest' );
+		mkdirSync( root, { recursive: true } );
+		scaffoldConformant( root );
+		rmSync( join( root, 'vip-manifest.yaml' ) );
+		writeFileSync(
+			join( root, 'acme-widget.php' ),
+			`<?php\n/**\n * Plugin Name: Acme Widget\n */\nrequire_once __DIR__ . '/vendor/autoload.php';\n`
+		);
+
+		expect( statusById( root )[ 'loads-through-starter-kit' ] ).toBe( 'pass' );
+	} );
+
+	describe( 'rule 1: the loaded constant in the entry file', () => {
+		const HEADER = '<?php\n/**\n * Plugin Name: Acme Widget\n */\n';
+		const NAME = 'VIP_ACME_WIDGET_LOADED';
+		let count = 0;
+
+		/** Scaffold a conformant plugin, then replace its entry file and add `extra` files. */
+		function rule1( entry: string, extra: Record< string, string > = {} ) {
+			const root = join( dir, `loaded-${ count++ }` );
+			mkdirSync( root, { recursive: true } );
+			scaffoldConformant( root );
+			writeFileSync( join( root, 'acme-widget.php' ), entry );
+			for ( const [ file, contents ] of Object.entries( extra ) ) {
+				mkdirSync( join( root, file, '..' ), { recursive: true } );
+				writeFileSync( join( root, file ), contents );
+			}
+			return validateIntegration( root ).results.find(
+				check => check.id === 'loads-through-starter-kit'
+			);
+		}
+
+		const HEREDOC_THEN_GLOB = [
+			'$notice = <<<HTML',
+			"<p>Can't find the config.</p>",
+			'HTML;',
+			"$files = glob( __DIR__ . '/inc/*.php' );",
+			'',
+		].join( '\n' );
+
+		it.each( [
+			[ 'a plain define()', `define( '${ NAME }', true );\n` ],
+			[ 'a double-quoted name', `define( "${ NAME }", true );\n` ],
+			[ 'a file-level const', `const ${ NAME } = true;\n` ],
+			[
+				'a file-level const listed after another one',
+				`const ACME_VERSION = '1.0', ${ NAME } = true;\n`,
+			],
+			[
+				'a define() inside an if ( ! defined() ) block',
+				`if ( ! defined( '${ NAME }' ) ) {\n\tdefine( '${ NAME }', true );\n}\n`,
+			],
+			[
+				'a define() in a namespaced entry file',
+				`namespace Acme\\Widget;\n\ndefine( '${ NAME }', true );\n`,
+			],
+			[
+				'a fully qualified \\define()',
+				`namespace Acme\\Widget;\n\n\\define( '${ NAME }', true );\n`,
+			],
+			[ 'a const in the global namespace block', `namespace {\n\tconst ${ NAME } = true;\n}\n` ],
+			[
+				'a define() after a heredoc with an apostrophe and a string with /* in it',
+				`${ HEREDOC_THEN_GLOB }define( '${ NAME }', true );\n`,
+			],
+			[
+				'a define() after a nowdoc with lines that start like its label',
+				`$help = <<<'TXT'\n  TXTS is "plain text\n  TXT_END;\n  TXT;\ndefine( '${ NAME }', true );\n`,
+			],
+			[
+				'a define() after a string that interpolates an array key',
+				`$label = "Hi {$user["name"]}";\ndefine( '${ NAME }', true );\n`,
+			],
+			[ 'an uppercase DEFINE()', `DEFINE( '${ NAME }', true );\n` ],
+			[ 'named arguments', `define( constant_name: '${ NAME }', value: true );\n` ],
+			[
+				'named arguments with the value first',
+				`define( value: true, constant_name: '${ NAME }' );\n`,
+			],
+			[
+				'a name built from string literals',
+				"define( 'VIP_' . 'ACME_WIDGET' . '_LOADED', true );\n",
+			],
+			[
+				'a define() after an attribute',
+				`#[Deprecated]\nfunction acme_old() {}\ndefine( '${ NAME }', true );\n`,
+			],
+			[
+				'a define() in a second PHP block',
+				`?>\n<p>Don't open this file directly.</p>\n<?php\ndefine( '${ NAME }', true );\n`,
+			],
+		] )( 'passes with %s', ( _label, body ) => {
+			const result = rule1( HEADER + body );
+
+			expect( result?.message ).not.toContain( NAME );
+			expect( result?.status ).toBe( 'pass' );
+			expect( result?.details ).toContain( `acme-widget.php defines ${ NAME }.` );
+		} );
+
+		it.each( [
+			[
+				'only a class constant has the name',
+				`final class Acme_Widget {\n\tpublic const ${ NAME } = true;\n}\n`,
+				{},
+			],
+			[
+				'only a test file defines it',
+				'',
+				{ 'tests/phpunit/loaded.php': `<?php\ndefine( '${ NAME }', true );\n` },
+			],
+			[
+				'the define() is text inside a string in another file',
+				'',
+				{
+					'inc/class-help.php': `<?php\nfinal class Help {\n\tconst TIP = "Add define( '${ NAME }', true ); to wp-config.php";\n}\n`,
+				},
+			],
+			[
+				'the define() is text inside a string in the entry file',
+				`$tip = "Add define( '${ NAME }', true ); to wp-config.php";\n`,
+				{},
+			],
+			[
+				'the define() is commented out after a heredoc with an apostrophe',
+				`$notice = <<<HTML\n<p>We can't find the config.</p>\nHTML;\n// define( '${ NAME }', true );\n`,
+				{},
+			],
+			[ 'the define() is in a # comment', `# define( '${ NAME }', true );\n`, {} ],
+			[ 'the define() is in a block comment', `/*\ndefine( '${ NAME }', true );\n*/\n`, {} ],
+			[
+				'the define() is inside a heredoc',
+				`$tip = <<<TXT\ndefine( '${ NAME }', true );\nTXT;\n`,
+				{},
+			],
+			[ 'the define() is in inline HTML', `?>\n<code>define( '${ NAME }', true );</code>\n`, {} ],
+			[
+				'a file-level const is in a namespace',
+				`namespace Acme\\Widget;\n\nconst ${ NAME } = true;\n`,
+				{},
+			],
+			[
+				'a const is in a named namespace block',
+				`namespace Acme\\Widget {\n\tconst ${ NAME } = true;\n}\n`,
+				{},
+			],
+			[ 'define() is a method call', `$container->define( '${ NAME }', true );\n`, {} ],
+			[ 'define() is a static method call', `Container::define( '${ NAME }', true );\n`, {} ],
+			[ 'define() belongs to another namespace', `Acme\\define( '${ NAME }', true );\n`, {} ],
+			[ 'the name is the second argument', `define( 'ACME_WIDGET_FLAG', '${ NAME }' );\n`, {} ],
+			[
+				'the name is built from a variable',
+				`define( $prefix . '_LOADED', true );\ndefine( "VIP_{$slug}_LOADED", true );\n`,
+				{},
+			],
+			[ 'the name is in lowercase', "define( 'vip_acme_widget_loaded', true );\n", {} ],
+		] )( 'fails when %s', ( _label, body, extra ) => {
+			const result = rule1( HEADER + body, extra );
+
+			expect( result?.status ).toBe( 'fail' );
+			expect( result?.message ).toContain( `acme-widget.php does not define ${ NAME }` );
+		} );
+
+		it( 'names the constant the entry file defines when it is not the slug-derived one', () => {
+			const result = rule1( `${ HEADER }define( 'VIP_ACME_LOADED', true );\n`, {
+				'inc/loaded.php': `<?php\ndefine( '${ NAME }', true );\n`,
+			} );
+
+			expect( result?.status ).toBe( 'fail' );
+			expect( result?.message ).toContain( 'acme-widget.php defines VIP_ACME_LOADED' );
+			expect( result?.message ).toContain( `checks ${ NAME }` );
+		} );
 	} );
 
 	it( 'resolves npm-delegated e2e through package.json for rule 2', () => {
