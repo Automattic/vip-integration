@@ -21,6 +21,7 @@ import {
 	derivedLoadedConstant,
 	MANIFEST_PLACEHOLDER,
 } from './manifest.schema';
+import { phpGlobalConstants } from './php-constants';
 
 import type { ManifestInspection } from './manifest';
 
@@ -91,7 +92,7 @@ interface Context {
 	 * (`VIP_<SLUG>_LOADED`), when a manifest with a slug is present.
 	 */
 	manifestLoadedConstant: string | null;
-	/** Every `VIP_*_LOADED` constant the plugin defines. */
+	/** Every `VIP_*_LOADED` constant the entry file defines. */
 	loadedConstants: string[];
 	/** Root-level plugin entry file (with a "Plugin Name:" header), if any. */
 	entryFile: string | null;
@@ -218,16 +219,12 @@ function detectConfigConstant( phpSource: string ): string | null {
 	return referenced ? referenced[ 0 ] : null;
 }
 
-function detectLoadedConstants( phpSource: string ): string[] {
-	const source = stripPhpComments( phpSource );
-	const names = new Set< string >();
-	// `define( 'VIP_<NAME>_LOADED', ... )` or a file-level `const VIP_<NAME>_LOADED = ...`.
-	const defined =
-		/\bdefine\s*\(\s*['"](VIP_[A-Z0-9_]+_LOADED)['"]|\bconst\s+(VIP_[A-Z0-9_]+_LOADED)\b/g;
-	for ( const match of source.matchAll( defined ) ) {
-		names.add( match[ 1 ] ?? match[ 2 ] );
-	}
-	return [ ...names ];
+/**
+ * The `VIP_*_LOADED` constants the entry file defines. The platform tests the
+ * constant right after it runs the entry file, so that is the only file read.
+ */
+function detectLoadedConstants( entrySource: string ): string[] {
+	return phpGlobalConstants( entrySource ).filter( name => /^VIP_[A-Z0-9_]+_LOADED$/.test( name ) );
 }
 
 function detectEntryFile( root: string ): string | null {
@@ -262,6 +259,7 @@ function buildContext( root: string ): Context {
 			? manifest.parsed.integration.slug
 			: undefined;
 	const derived = typeof slug === 'string' ? derivedConfigConstant( slug ) : null;
+	const entryFile = detectEntryFile( root );
 
 	return {
 		root,
@@ -274,8 +272,10 @@ function buildContext( root: string ): Context {
 		configConstant: detectedConstant,
 		manifestConstant: derived,
 		manifestLoadedConstant: typeof slug === 'string' ? derivedLoadedConstant( slug ) : null,
-		loadedConstants: detectLoadedConstants( phpSource ),
-		entryFile: detectEntryFile( root ),
+		loadedConstants: entryFile
+			? detectLoadedConstants( readFileSafe( join( root, entryFile ) ) )
+			: [],
+		entryFile,
 		manifest,
 	};
 }
@@ -470,18 +470,18 @@ function checkLoadsThroughStarterKit( ctx: Context ): CheckResult {
 		);
 	}
 
-	// The platform skips its own copy of the plugin when this constant is defined.
-	// Without it, a site that also has the plugin in its own code loads it twice.
-	// Skipped when there is no manifest slug to derive the name from; rule 3
-	// reports that.
+	// The platform skips its own copy of the plugin when this constant is defined
+	// once the entry file has run. Without it, a site that also has the plugin in
+	// its own code loads it twice. Skipped when there is no manifest slug to derive
+	// the name from; rule 3 reports that.
 	const loaded = ctx.manifestLoadedConstant;
 	if ( loaded && ! ctx.loadedConstants.includes( loaded ) ) {
 		problems.push(
 			ctx.loadedConstants.length > 0
-				? `the plugin defines ${ ctx.loadedConstants.join(
+				? `${ ctx.entryFile } defines ${ ctx.loadedConstants.join(
 						', '
 				  ) }, but the platform checks ${ loaded }, derived from the manifest slug`
-				: `the plugin does not define ${ loaded }, which the platform checks so a site that also has its own copy of the plugin does not load it twice`
+				: `${ ctx.entryFile } does not define ${ loaded }, which the platform checks after it runs that file, so a site that also has its own copy of the plugin does not load it twice`
 		);
 	}
 
@@ -489,7 +489,7 @@ function checkLoadsThroughStarterKit( ctx: Context ): CheckResult {
 		return { ...base, status: 'fail', message: `${ problems.join( '; ' ) }.`, details };
 	}
 	if ( loaded ) {
-		details.push( `Defines ${ loaded }.` );
+		details.push( `${ ctx.entryFile } defines ${ loaded }.` );
 	}
 
 	details.push( 'composer.json type is "wordpress-plugin" with an autoload section.' );
